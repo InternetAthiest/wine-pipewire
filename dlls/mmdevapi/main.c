@@ -107,6 +107,9 @@ static BOOL load_driver(const WCHAR *name, DriverFuncs *driver)
 
     if ((status = __wine_unix_call(driver->module_unixlib, test_connect, &params))) {
         ERR("Unable to retrieve driver priority: %lx\n", status);
+        if ((status = __wine_unix_call(driver->module_unixlib, process_detach, NULL))) {
+            ERR("Unable to deinitialize library: %lx\n", status);
+        }
         goto fail;
     }
 
@@ -129,6 +132,7 @@ static BOOL WINAPI init_driver(INIT_ONCE *once, void *param, void **context)
     DriverFuncs driver;
     HKEY key;
     WCHAR reg_list[256], *p, *next, *driver_list = default_list;
+    NTSTATUS status;
 
     if(RegOpenKeyW(HKEY_CURRENT_USER, drv_keyW, &key) == ERROR_SUCCESS){
         DWORD size = sizeof(reg_list);
@@ -153,19 +157,31 @@ static BOOL WINAPI init_driver(INIT_ONCE *once, void *param, void **context)
             *next = '\0';
 
         driver.priority = Priority_Unavailable;
-        if(load_driver(p, &driver)){
-            if(driver.priority == Priority_Unavailable)
+        if (load_driver(p, &driver)) {
+            if (driver.priority == Priority_Unavailable){
+                if ((status = __wine_unix_call(driver.module_unixlib, process_detach, NULL))) {
+                    ERR("Unable to deinitialize library: %lx\n", status);
+                }
                 FreeLibrary(driver.module);
-            else if(!drvs.module || driver.priority > drvs.priority){
+            } else if (!drvs.module || driver.priority > drvs.priority) {
                 TRACE("Selecting driver %s with priority %s\n",
                         wine_dbgstr_w(p), get_priority_string(driver.priority));
-                if(drvs.module)
+                if (drvs.module) {
+                    if ((status = __wine_unix_call(drvs.module_unixlib, process_detach, NULL))) {
+                        ERR("Unable to deinitialize library: %lx\n", status);
+                    }
                     FreeLibrary(drvs.module);
+                }
                 drvs = driver;
-            }else
+            } else {
+                if ((status = __wine_unix_call(driver.module_unixlib, process_detach, NULL))) {
+                    ERR("Unable to deinitialize library: %lx\n", status);
+                }
                 FreeLibrary(driver.module);
-        }else
+            }
+        } else {
             TRACE("Failed to load driver %s\n", wine_dbgstr_w(p));
+        }
 
         if(next)
             *next = ',';
